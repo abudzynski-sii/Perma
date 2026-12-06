@@ -128,7 +128,7 @@ export class TreeCanvasComponent implements AfterViewInit, OnChanges {
       this.drawMeasureLine(selected[0], selected[1]);
     }
 
-    for (const t of this.trees) {
+    for (const [i, t] of this.trees.entries()) {
       const x = t.xM * this.scale;
       const y = t.yM * this.scale;
       if (this.selectedIds.includes(t.id)) {
@@ -144,7 +144,7 @@ export class TreeCanvasComponent implements AfterViewInit, OnChanges {
       this.ctx.fill();
       this.ctx.fillStyle = '#222';
       this.ctx.font = '12px system-ui';
-      this.ctx.fillText(t.type, x + 8, y - 8);
+      this.ctx.fillText(`#${i + 1} ${t.type}`, x + 8, y - 8);
     }
   }
 
