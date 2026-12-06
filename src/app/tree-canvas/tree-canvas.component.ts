@@ -45,10 +45,12 @@ export class TreeCanvasComponent implements AfterViewInit, OnChanges {
   @Input({ required: true }) scale!: number;
   @Input({ required: true }) trees: Tree[] = [];
   @Input({ required: true }) nextTreeType!: Tree['type'];
-  /** Ids of currently selected trees (at most two). */
+  /** Ids of currently selected trees (highlighted on the map). */
   @Input() selectedIds: string[] = [];
   /** Text drawn at the midpoint of the line between two selected trees, or null. */
   @Input() selectionLabel: string | null = null;
+  /** Whether two selected trees are joined by a measurement line. */
+  @Input() showMeasureLine = true;
 
   @Output() addTree = new EventEmitter<{ xM: number; yM: number; type: Tree['type'] }>();
   @Output() selectTree = new EventEmitter<string>();
@@ -124,7 +126,7 @@ export class TreeCanvasComponent implements AfterViewInit, OnChanges {
     this.ctx.fillRect(0, 0, w, h);
 
     const selected = this.trees.filter(t => this.selectedIds.includes(t.id));
-    if (selected.length === 2) {
+    if (this.showMeasureLine && selected.length === 2) {
       this.drawMeasureLine(selected[0], selected[1]);
     }
 
