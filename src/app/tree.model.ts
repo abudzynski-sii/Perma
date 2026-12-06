@@ -5,6 +5,8 @@ export interface Tree {
   xM: number;
   yM: number;
   type: TreeType;
+  /** Trunk diameter in meters; null when not recorded. */
+  diameterM: number | null;
 }
 
 export interface PointM {

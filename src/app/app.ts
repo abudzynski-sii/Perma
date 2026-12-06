@@ -21,7 +21,8 @@ interface IndexedTree {
 }
 
 /**
- * edit: create trees (editing and deleting are planned, not implemented yet)
+ * edit: create trees, and edit the type and diameter of a selected tree
+ *       (moving and deleting trees are planned, not implemented yet)
  * measure: select two trees and record/see the distance between them
  * locate: move a tree using distances to three reference trees
  */
@@ -35,6 +36,8 @@ const MODE_LABELS: Record<Mode, string> = {
 
 /** Locate mode: the tree to move, followed by three reference trees. */
 const LOCATE_SELECTION_SIZE = 4;
+
+const DIAMETER_ERROR = 'Diameter must be a positive number of meters, or left empty.';
 
 @Component({
   selector: 'app-root',
@@ -63,7 +66,6 @@ const LOCATE_SELECTION_SIZE = 4;
       [heightM]="heightM"
       [scale]="scale"
       [trees]="trees"
-      [nextTreeType]="nextTreeType"
       [selectedIds]="displayedSelection"
       [selectionLabel]="selectionLabel"
       [showMeasureLine]="mode === 'measure'"
@@ -74,7 +76,7 @@ const LOCATE_SELECTION_SIZE = 4;
 
     @switch (mode) {
       @case ('edit') {
-        <h2>Create / edit / delete trees</h2>
+        <h2>New tree</h2>
         <label>Tree type
           <select [(ngModel)]="nextTreeType">
             @for (t of treeTypes; track t) {
@@ -82,10 +84,36 @@ const LOCATE_SELECTION_SIZE = 4;
             }
           </select>
         </label>
-        <p>
-          Click an empty spot on the map to place a tree.
-          Editing and deleting trees is not implemented yet.
-        </p>
+        <label>Diameter (m, optional)
+          <input type="number" min="0" step="0.01" [(ngModel)]="nextDiameterM" />
+        </label>
+        @if (createError) {
+          <p class="error">{{ createError }}</p>
+        }
+        <p>Click an empty spot on the map to place a tree.</p>
+
+        <h2>Selected tree</h2>
+        @if (editTree; as et) {
+          <p>{{ describe(et) }}</p>
+          <label>Tree type
+            <select [(ngModel)]="editType">
+              @for (t of treeTypes; track t) {
+                <option [value]="t">{{ t }}</option>
+              }
+            </select>
+          </label>
+          <label>Diameter (m, optional)
+            <input type="number" min="0" step="0.01" [(ngModel)]="editDiameterM" />
+          </label>
+          @if (editError) {
+            <p class="error">{{ editError }}</p>
+          }
+          <button [disabled]="editError !== null" (click)="saveEdit()">Save changes</button>
+          <button (click)="clearSelection()">Deselect</button>
+          <button class="danger" (click)="deleteSelectedTree()">Delete tree</button>
+        } @else {
+          <p>Click a tree on the map to edit its type and diameter.</p>
+        }
       }
 
       @case ('measure') {
@@ -163,6 +191,8 @@ const LOCATE_SELECTION_SIZE = 4;
     nav { display: flex; gap: 4px; margin: 12px 0; }
     nav button { font-weight: normal; }
     nav button.active { font-weight: bold; text-decoration: underline; }
+    .error { color: #b00; }
+    button.danger { color: #b00; }
   `],
 })
 export class AppComponent {
@@ -170,13 +200,21 @@ export class AppComponent {
   heightM = 20;
   scale = 20;
   treeTypes: TreeType[] = ['pine','oak','birch','spruce','other'];
-  nextTreeType: TreeType = 'pine';
   trees: Tree[] = [];
 
   readonly modes: Mode[] = ['edit', 'measure', 'locate'];
   readonly modeLabels = MODE_LABELS;
   readonly locateSelectionSize = LOCATE_SELECTION_SIZE;
   mode: Mode = 'edit';
+
+  /** Edit mode: type and diameter applied to the next placed tree. */
+  nextTreeType: TreeType = 'pine';
+  nextDiameterM: number | null = null;
+
+  /** Edit mode: the selected tree and its form values. */
+  editId: string | null = null;
+  editType: TreeType = 'pine';
+  editDiameterM: number | null = null;
 
   /** Measure mode: selected tree ids, at most two, in selection order. */
   selectedIds: string[] = [];
@@ -191,9 +229,18 @@ export class AppComponent {
   locateInputs: (number | null)[] = [null, null, null];
   locateMessage: string | null = null;
 
-  add(ev: {xM:number;yM:number;type:TreeType}) {
-    if (this.mode !== 'edit') return;
-    this.trees = [...this.trees, { id: crypto.randomUUID(), ...ev }];
+  add(ev: { xM: number; yM: number }) {
+    if (this.mode !== 'edit' || this.createError) return;
+    this.trees = [
+      ...this.trees,
+      {
+        id: crypto.randomUUID(),
+        xM: ev.xM,
+        yM: ev.yM,
+        type: this.nextTreeType,
+        diameterM: this.nextDiameterM,
+      },
+    ];
   }
 
   setMode(mode: Mode) {
@@ -203,16 +250,21 @@ export class AppComponent {
 
   toggleSelect(id: string) {
     switch (this.mode) {
+      case 'edit':
+        this.toggleEditSelect(id);
+        break;
       case 'measure':
         this.toggleMeasureSelect(id);
         break;
       case 'locate':
         this.toggleLocateSelect(id);
         break;
-      default:
-        // Edit mode: tree editing/deletion is not implemented yet.
-        break;
     }
+  }
+
+  private toggleEditSelect(id: string) {
+    this.editId = this.editId === id ? null : id;
+    this.syncEditForm();
   }
 
   private toggleMeasureSelect(id: string) {
@@ -241,16 +293,18 @@ export class AppComponent {
   }
 
   clearSelection() {
+    this.editId = null;
     this.selectedIds = [];
     this.locateIds = [];
     this.locateMessage = null;
+    this.syncEditForm();
     this.syncMeasurementInput();
     this.syncLocateInputs();
   }
 
   get hint(): string {
     switch (this.mode) {
-      case 'edit': return 'Click an empty spot to place a tree.';
+      case 'edit': return 'Click an empty spot to place a tree, or click a tree to edit it.';
       case 'measure': return 'Click two trees to select them and measure the distance between them.';
       case 'locate': return 'Click the tree to move first, then three reference trees.';
     }
@@ -259,10 +313,45 @@ export class AppComponent {
   /** Ids shown as selected on the map, depending on the active mode. */
   get displayedSelection(): string[] {
     switch (this.mode) {
+      case 'edit': return this.editId ? [this.editId] : [];
       case 'measure': return this.selectedIds;
       case 'locate': return this.locateIds;
-      default: return [];
     }
+  }
+
+  get createError(): string | null {
+    return isDiameterValid(this.nextDiameterM) ? null : DIAMETER_ERROR;
+  }
+
+  get editTree(): IndexedTree | null {
+    return this.editId ? this.findIndexed(this.editId) : null;
+  }
+
+  get editError(): string | null {
+    return isDiameterValid(this.editDiameterM) ? null : DIAMETER_ERROR;
+  }
+
+  saveEdit() {
+    const target = this.editTree;
+    if (!target || this.editError) return;
+    const id = target.tree.id;
+    this.trees = this.trees.map(t =>
+      t.id === id ? { ...t, type: this.editType, diameterM: this.editDiameterM } : t,
+    );
+  }
+
+  /** Removes the selected tree and any field distances recorded for it. */
+  deleteSelectedTree() {
+    const target = this.editTree;
+    if (!target) return;
+    const id = target.tree.id;
+    if (!confirm(`Delete ${this.describe(target)}? This cannot be undone.`)) return;
+    this.trees = this.trees.filter(t => t.id !== id);
+    // Pair keys are "idA|idB", and tree ids contain no "|".
+    this.fieldDistances = Object.fromEntries(
+      Object.entries(this.fieldDistances).filter(([key]) => !key.split('|').includes(id)),
+    );
+    this.clearSelection();
   }
 
   get selectedPair(): SelectedPair | null {
@@ -386,6 +475,13 @@ export class AppComponent {
     return index < 0 ? null : { tree: this.trees[index], index };
   }
 
+  /** Loads the selected tree's properties into the edit form. */
+  private syncEditForm() {
+    const target = this.editTree;
+    this.editType = target?.tree.type ?? 'pine';
+    this.editDiameterM = target?.tree.diameterM ?? null;
+  }
+
   private syncMeasurementInput() {
     this.measurementInput = this.selectedPair?.fieldM ?? null;
   }
@@ -411,4 +507,9 @@ export class AppComponent {
 
 function isPositiveNumber(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v > 0;
+}
+
+/** Diameter is optional: empty (null) is valid, otherwise it must be a positive number. */
+function isDiameterValid(v: number | null): boolean {
+  return v === null || isPositiveNumber(v);
 }

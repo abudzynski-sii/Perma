@@ -42,7 +42,6 @@ export class TreeCanvasComponent implements AfterViewInit, OnChanges {
   @Input({ required: true }) heightM!: number;
   @Input({ required: true }) scale!: number;
   @Input({ required: true }) trees: Tree[] = [];
-  @Input({ required: true }) nextTreeType!: Tree['type'];
   /** Ids of currently selected trees (highlighted on the map). */
   @Input() selectedIds: string[] = [];
   /** Text drawn at the midpoint of the line between two selected trees, or null. */
@@ -52,7 +51,8 @@ export class TreeCanvasComponent implements AfterViewInit, OnChanges {
   /** Instruction text shown under the map. */
   @Input() hint = '';
 
-  @Output() addTree = new EventEmitter<{ xM: number; yM: number; type: Tree['type'] }>();
+  /** Emits the meter coordinates of an empty spot that was clicked. */
+  @Output() addTree = new EventEmitter<{ xM: number; yM: number }>();
   @Output() selectTree = new EventEmitter<string>();
 
   private ctx!: CanvasRenderingContext2D;
@@ -88,7 +88,7 @@ export class TreeCanvasComponent implements AfterViewInit, OnChanges {
     }
 
     if (xM < 0 || yM < 0 || xM > this.widthM || yM > this.heightM) return;
-    this.addTree.emit({ xM, yM, type: this.nextTreeType });
+    this.addTree.emit({ xM, yM });
   }
 
   private findTreeNear(xM: number, yM: number): Tree | undefined {
