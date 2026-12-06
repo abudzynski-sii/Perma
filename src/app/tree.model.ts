@@ -6,3 +6,18 @@ export interface Tree {
   yM: number;
   type: TreeType;
 }
+
+export interface PointM {
+  xM: number;
+  yM: number;
+}
+
+/** Straight-line distance between two coordinates, in meters. Calculated, not surveyed. */
+export function distanceM(a: PointM, b: PointM): number {
+  return Math.hypot(a.xM - b.xM, a.yM - b.yM);
+}
+
+/** Order-independent key for an unordered pair of tree ids. */
+export function pairKey(idA: string, idB: string): string {
+  return idA < idB ? `${idA}|${idB}` : `${idB}|${idA}`;
+}

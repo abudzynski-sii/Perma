@@ -12,6 +12,9 @@ import {
 import { CommonModule } from '@angular/common';
 import { Tree } from '../tree.model';
 
+/** Click radius (in screen pixels) used to decide whether a click hits an existing tree. */
+const HIT_RADIUS_PX = 10;
+
 @Component({
   selector: 'app-tree-canvas',
   standalone: true,
@@ -24,7 +27,7 @@ import { Tree } from '../tree.model';
         (pointerdown)="onPointerDown($event)"
       ></canvas>
       <div class="hint">
-        Click/tap to place a tree. Coordinates are stored in meters.
+        Click/tap an empty spot to place a tree. Click a tree to select it (select two to measure).
       </div>
     </div>
   `,
@@ -42,8 +45,13 @@ export class TreeCanvasComponent implements AfterViewInit, OnChanges {
   @Input({ required: true }) scale!: number;
   @Input({ required: true }) trees: Tree[] = [];
   @Input({ required: true }) nextTreeType!: Tree['type'];
+  /** Ids of currently selected trees (at most two). */
+  @Input() selectedIds: string[] = [];
+  /** Text drawn at the midpoint of the line between two selected trees, or null. */
+  @Input() selectionLabel: string | null = null;
 
   @Output() addTree = new EventEmitter<{ xM: number; yM: number; type: Tree['type'] }>();
+  @Output() selectTree = new EventEmitter<string>();
 
   private ctx!: CanvasRenderingContext2D;
 
@@ -70,8 +78,29 @@ export class TreeCanvasComponent implements AfterViewInit, OnChanges {
     const py = ev.clientY - rect.top;
     const xM = px / this.scale;
     const yM = py / this.scale;
+
+    const hit = this.findTreeNear(xM, yM);
+    if (hit) {
+      this.selectTree.emit(hit.id);
+      return;
+    }
+
     if (xM < 0 || yM < 0 || xM > this.widthM || yM > this.heightM) return;
     this.addTree.emit({ xM, yM, type: this.nextTreeType });
+  }
+
+  private findTreeNear(xM: number, yM: number): Tree | undefined {
+    const radiusM = HIT_RADIUS_PX / this.scale;
+    let best: Tree | undefined;
+    let bestDist = radiusM;
+    for (const t of this.trees) {
+      const d = Math.hypot(t.xM - xM, t.yM - yM);
+      if (d <= bestDist) {
+        best = t;
+        bestDist = d;
+      }
+    }
+    return best;
   }
 
   private resizeCanvas(): void {
@@ -93,9 +122,22 @@ export class TreeCanvasComponent implements AfterViewInit, OnChanges {
     this.ctx.clearRect(0, 0, w, h);
     this.ctx.fillStyle = '#fafafa';
     this.ctx.fillRect(0, 0, w, h);
+
+    const selected = this.trees.filter(t => this.selectedIds.includes(t.id));
+    if (selected.length === 2) {
+      this.drawMeasureLine(selected[0], selected[1]);
+    }
+
     for (const t of this.trees) {
       const x = t.xM * this.scale;
       const y = t.yM * this.scale;
+      if (this.selectedIds.includes(t.id)) {
+        this.ctx.beginPath();
+        this.ctx.arc(x, y, 9, 0, Math.PI * 2);
+        this.ctx.strokeStyle = '#e90';
+        this.ctx.lineWidth = 2;
+        this.ctx.stroke();
+      }
       this.ctx.beginPath();
       this.ctx.arc(x, y, 5, 0, Math.PI * 2);
       this.ctx.fillStyle = '#2b7';
@@ -104,5 +146,33 @@ export class TreeCanvasComponent implements AfterViewInit, OnChanges {
       this.ctx.font = '12px system-ui';
       this.ctx.fillText(t.type, x + 8, y - 8);
     }
+  }
+
+  private drawMeasureLine(a: Tree, b: Tree): void {
+    const ax = a.xM * this.scale;
+    const ay = a.yM * this.scale;
+    const bx = b.xM * this.scale;
+    const by = b.yM * this.scale;
+
+    this.ctx.beginPath();
+    this.ctx.moveTo(ax, ay);
+    this.ctx.lineTo(bx, by);
+    this.ctx.strokeStyle = '#e90';
+    this.ctx.lineWidth = 1.5;
+    this.ctx.setLineDash([6, 4]);
+    this.ctx.stroke();
+    this.ctx.setLineDash([]);
+
+    if (!this.selectionLabel) return;
+    const mx = (ax + bx) / 2;
+    const my = (ay + by) / 2;
+    this.ctx.font = '12px system-ui';
+    const textW = this.ctx.measureText(this.selectionLabel).width;
+    this.ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    this.ctx.fillRect(mx - textW / 2 - 4, my - 16, textW + 8, 18);
+    this.ctx.fillStyle = '#222';
+    this.ctx.textAlign = 'center';
+    this.ctx.fillText(this.selectionLabel, mx, my - 3);
+    this.ctx.textAlign = 'start';
   }
 }
