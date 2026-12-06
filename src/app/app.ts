@@ -20,7 +20,18 @@ interface IndexedTree {
   index: number;
 }
 
-type Mode = 'measure' | 'locate';
+/**
+ * edit: create trees (editing and deleting are planned, not implemented yet)
+ * measure: select two trees and record/see the distance between them
+ * locate: move a tree using distances to three reference trees
+ */
+type Mode = 'edit' | 'measure' | 'locate';
+
+const MODE_LABELS: Record<Mode, string> = {
+  edit: 'Create / edit / delete',
+  measure: 'Measure distance',
+  locate: 'Trilateration',
+};
 
 /** Locate mode: the tree to move, followed by three reference trees. */
 const LOCATE_SELECTION_SIZE = 4;
@@ -34,15 +45,18 @@ const LOCATE_SELECTION_SIZE = 4;
     <label>Width (m) <input type="number" [(ngModel)]="widthM" /></label>
     <label>Height (m) <input type="number" [(ngModel)]="heightM" /></label>
     <label>Scale (px/m) <input type="number" [(ngModel)]="scale" /></label>
-    <label>Tree type
-      <select [(ngModel)]="nextTreeType">
-        <option *ngFor="let t of treeTypes" [value]="t">{{t}}</option>
-      </select>
-    </label>
     <button (click)="reset()">Reset</button>
-    <button (click)="setMode(mode === 'measure' ? 'locate' : 'measure')">
-      {{ mode === 'measure' ? 'Switch to locate mode' : 'Switch to distance mode' }}
-    </button>
+
+    <nav role="tablist">
+      @for (m of modes; track m) {
+        <button
+          role="tab"
+          [attr.aria-selected]="mode === m"
+          [class.active]="mode === m"
+          (click)="setMode(m)"
+        >{{ modeLabels[m] }}</button>
+      }
+    </nav>
 
     <app-tree-canvas
       [widthM]="widthM"
@@ -53,70 +67,90 @@ const LOCATE_SELECTION_SIZE = 4;
       [selectedIds]="displayedSelection"
       [selectionLabel]="selectionLabel"
       [showMeasureLine]="mode === 'measure'"
+      [hint]="hint"
       (addTree)="add($event)"
       (selectTree)="toggleSelect($event)"
     />
 
-    @if (mode === 'measure') {
-      <h2>Distance between two trees</h2>
-      @if (selectedPair; as pair) {
-        <p>
-          {{ pair.a.type }} #{{ pair.indexA + 1 }} ↔ {{ pair.b.type }} #{{ pair.indexB + 1 }}
-        </p>
-        <p>
-          Calculated from coordinates: {{ pair.calculatedM.toFixed(2) }} m
-          <em>(not a surveyed measurement)</em>
-        </p>
-        <p>
-          @if (pair.fieldM !== null) {
-            Field-measured: {{ pair.fieldM.toFixed(2) }} m
-          } @else {
-            No field-measured distance recorded yet.
-          }
-        </p>
-        <label>Field-measured distance (m)
-          <input type="number" min="0" step="0.01" [(ngModel)]="measurementInput" />
+    @switch (mode) {
+      @case ('edit') {
+        <h2>Create / edit / delete trees</h2>
+        <label>Tree type
+          <select [(ngModel)]="nextTreeType">
+            @for (t of treeTypes; track t) {
+              <option [value]="t">{{ t }}</option>
+            }
+          </select>
         </label>
-        <button [disabled]="!measurementValid" (click)="saveFieldDistance()">Save field distance</button>
-        @if (pair.fieldM !== null) {
-          <button (click)="clearFieldDistance()">Clear field distance</button>
-        }
-      } @else {
         <p>
-          @if (selectedIds.length === 0) {
-            Click two trees on the map to select them.
-          } @else {
-            Select one more tree (selected: {{ selectedIds.length }}/2).
-          }
+          Click an empty spot on the map to place a tree.
+          Editing and deleting trees is not implemented yet.
         </p>
       }
-      @if (selectedIds.length > 0) {
-        <button (click)="clearSelection()">Clear selection</button>
-      }
-    } @else {
-      <h2>Locate a tree by trilateration</h2>
-      @if (locateSelection; as sel) {
-        <p>
-          Move {{ describe(sel.target) }} to the position that matches its
-          field-measured distances to the three reference trees below.
-        </p>
-        @for (r of sel.refs; track r.tree.id; let k = $index) {
-          <label>Distance to {{ describe(r) }} (m)
-            <input type="number" min="0" step="0.01" [(ngModel)]="locateInputs[k]" />
+
+      @case ('measure') {
+        <h2>Distance between two trees</h2>
+        @if (selectedPair; as pair) {
+          <p>
+            {{ pair.a.type }} #{{ pair.indexA + 1 }} ↔ {{ pair.b.type }} #{{ pair.indexB + 1 }}
+          </p>
+          <p>
+            Calculated from coordinates: {{ pair.calculatedM.toFixed(2) }} m
+            <em>(not a surveyed measurement)</em>
+          </p>
+          <p>
+            @if (pair.fieldM !== null) {
+              Field-measured: {{ pair.fieldM.toFixed(2) }} m
+            } @else {
+              No field-measured distance recorded yet.
+            }
+          </p>
+          <label>Field-measured distance (m)
+            <input type="number" min="0" step="0.01" [(ngModel)]="measurementInput" />
           </label>
+          <button [disabled]="!measurementValid" (click)="saveFieldDistance()">Save field distance</button>
+          @if (pair.fieldM !== null) {
+            <button (click)="clearFieldDistance()">Clear field distance</button>
+          }
+        } @else {
+          <p>
+            @if (selectedIds.length === 0) {
+              Click two trees on the map to select them.
+            } @else {
+              Select one more tree (selected: {{ selectedIds.length }}/2).
+            }
+          </p>
         }
-        <button [disabled]="!locateValid" (click)="moveByTrilateration()">Move tree</button>
-      } @else {
-        <p>
-          Click the tree to move, then three reference trees whose distances to it you know
-          (selected: {{ locateIds.length }}/{{ locateSelectionSize }}).
-        </p>
+        @if (selectedIds.length > 0) {
+          <button (click)="clearSelection()">Clear selection</button>
+        }
       }
-      @if (locateIds.length > 0) {
-        <button (click)="clearSelection()">Clear selection</button>
-      }
-      @if (locateMessage) {
-        <p>{{ locateMessage }}</p>
+
+      @case ('locate') {
+        <h2>Locate a tree by trilateration</h2>
+        @if (locateSelection; as sel) {
+          <p>
+            Move {{ describe(sel.target) }} to the position that matches its
+            field-measured distances to the three reference trees below.
+          </p>
+          @for (r of sel.refs; track r.tree.id; let k = $index) {
+            <label>Distance to {{ describe(r) }} (m)
+              <input type="number" min="0" step="0.01" [(ngModel)]="locateInputs[k]" />
+            </label>
+          }
+          <button [disabled]="!locateValid" (click)="moveByTrilateration()">Move tree</button>
+        } @else {
+          <p>
+            Click the tree to move, then three reference trees whose distances to it you know
+            (selected: {{ locateIds.length }}/{{ locateSelectionSize }}).
+          </p>
+        }
+        @if (locateIds.length > 0) {
+          <button (click)="clearSelection()">Clear selection</button>
+        }
+        @if (locateMessage) {
+          <p>{{ locateMessage }}</p>
+        }
       }
     }
 
@@ -125,6 +159,11 @@ const LOCATE_SELECTION_SIZE = 4;
       {{d.toFixed(2)}} m
     </div>
   `,
+  styles: [`
+    nav { display: flex; gap: 4px; margin: 12px 0; }
+    nav button { font-weight: normal; }
+    nav button.active { font-weight: bold; text-decoration: underline; }
+  `],
 })
 export class AppComponent {
   widthM = 30;
@@ -134,8 +173,10 @@ export class AppComponent {
   nextTreeType: TreeType = 'pine';
   trees: Tree[] = [];
 
-  mode: Mode = 'measure';
+  readonly modes: Mode[] = ['edit', 'measure', 'locate'];
+  readonly modeLabels = MODE_LABELS;
   readonly locateSelectionSize = LOCATE_SELECTION_SIZE;
+  mode: Mode = 'edit';
 
   /** Measure mode: selected tree ids, at most two, in selection order. */
   selectedIds: string[] = [];
@@ -151,23 +192,30 @@ export class AppComponent {
   locateMessage: string | null = null;
 
   add(ev: {xM:number;yM:number;type:TreeType}) {
+    if (this.mode !== 'edit') return;
     this.trees = [...this.trees, { id: crypto.randomUUID(), ...ev }];
   }
 
   setMode(mode: Mode) {
     this.mode = mode;
-    this.selectedIds = [];
-    this.locateIds = [];
-    this.locateMessage = null;
-    this.syncMeasurementInput();
-    this.syncLocateInputs();
+    this.clearSelection();
   }
 
   toggleSelect(id: string) {
-    if (this.mode === 'locate') {
-      this.toggleLocateSelect(id);
-      return;
+    switch (this.mode) {
+      case 'measure':
+        this.toggleMeasureSelect(id);
+        break;
+      case 'locate':
+        this.toggleLocateSelect(id);
+        break;
+      default:
+        // Edit mode: tree editing/deletion is not implemented yet.
+        break;
     }
+  }
+
+  private toggleMeasureSelect(id: string) {
     if (this.selectedIds.includes(id)) {
       this.selectedIds = this.selectedIds.filter(x => x !== id);
     } else if (this.selectedIds.length < 2) {
@@ -200,9 +248,21 @@ export class AppComponent {
     this.syncLocateInputs();
   }
 
+  get hint(): string {
+    switch (this.mode) {
+      case 'edit': return 'Click an empty spot to place a tree.';
+      case 'measure': return 'Click two trees to select them and measure the distance between them.';
+      case 'locate': return 'Click the tree to move first, then three reference trees.';
+    }
+  }
+
   /** Ids shown as selected on the map, depending on the active mode. */
   get displayedSelection(): string[] {
-    return this.mode === 'locate' ? this.locateIds : this.selectedIds;
+    switch (this.mode) {
+      case 'measure': return this.selectedIds;
+      case 'locate': return this.locateIds;
+      default: return [];
+    }
   }
 
   get selectedPair(): SelectedPair | null {
@@ -316,12 +376,9 @@ export class AppComponent {
 
   reset() {
     this.trees = [];
-    this.selectedIds = [];
     this.fieldDistances = {};
+    this.clearSelection();
     this.measurementInput = null;
-    this.locateIds = [];
-    this.locateInputs = [null, null, null];
-    this.locateMessage = null;
   }
 
   private findIndexed(id: string): IndexedTree | null {

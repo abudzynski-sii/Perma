@@ -26,9 +26,7 @@ const HIT_RADIUS_PX = 10;
         class="canvas"
         (pointerdown)="onPointerDown($event)"
       ></canvas>
-      <div class="hint">
-        Click/tap an empty spot to place a tree. Click a tree to select it (select two to measure).
-      </div>
+      <div class="hint">{{ hint }}</div>
     </div>
   `,
   styles: [`
@@ -51,6 +49,8 @@ export class TreeCanvasComponent implements AfterViewInit, OnChanges {
   @Input() selectionLabel: string | null = null;
   /** Whether two selected trees are joined by a measurement line. */
   @Input() showMeasureLine = true;
+  /** Instruction text shown under the map. */
+  @Input() hint = '';
 
   @Output() addTree = new EventEmitter<{ xM: number; yM: number; type: Tree['type'] }>();
   @Output() selectTree = new EventEmitter<string>();
