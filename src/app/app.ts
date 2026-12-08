@@ -261,10 +261,6 @@ function createTreeForm(): FormGroup<{
       </mat-card-content>
     </mat-card>
 
-    <h2>Distances</h2>
-    @for (d of distances; track $index) {
-      <div>{{ d.toFixed(2) }} m</div>
-    }
   `,
   styles: [`
     :host { display: block; max-width: 960px; margin: 0 auto; padding: 16px; }
@@ -585,15 +581,6 @@ export class AppComponent {
     });
   }
 
-  get distances(): number[] {
-    const out: number[] = [];
-    for (let i = 0; i < this.trees.length; i++) {
-      for (let j = i + 1; j < this.trees.length; j++) {
-        out.push(distanceM(this.trees[i], this.trees[j]));
-      }
-    }
-    return out;
-  }
 }
 
 function isPositiveNumber(v: unknown): v is number {
