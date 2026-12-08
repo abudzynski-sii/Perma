@@ -1,6 +1,18 @@
 import { Component } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import {
+  AbstractControl,
+  FormArray,
+  FormControl,
+  FormGroup,
+  ReactiveFormsModule,
+  ValidationErrors,
+} from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatButtonToggleModule } from '@angular/material/button-toggle';
+import { MatCardModule } from '@angular/material/card';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
+import { MatSelectModule } from '@angular/material/select';
 import { Tree, TreeType, distanceM, pairKey } from './tree.model';
 import { TreeCanvasComponent } from './tree-canvas/tree-canvas.component';
 import { Reference, trilaterate } from './trilateration';
@@ -21,8 +33,8 @@ interface IndexedTree {
 }
 
 /**
- * edit: create trees, and edit the type and diameter of a selected tree
- *       (moving and deleting trees are planned, not implemented yet)
+ * edit: create trees, and edit or delete a selected tree
+ *       (moving trees by dragging is planned, not implemented yet)
  * measure: select two trees and record/see the distance between them
  * locate: move a tree using distances to three reference trees
  */
@@ -37,29 +49,62 @@ const MODE_LABELS: Record<Mode, string> = {
 /** Locate mode: the tree to move, followed by three reference trees. */
 const LOCATE_SELECTION_SIZE = 4;
 
-const DIAMETER_ERROR = 'Diameter must be a positive number of meters, or left empty.';
+/** Form value for a tree's type and diameter. */
+function createTreeForm(): FormGroup<{
+  type: FormControl<TreeType>;
+  diameterM: FormControl<number | null>;
+}> {
+  return new FormGroup({
+    type: new FormControl<TreeType>('pine', { nonNullable: true }),
+    diameterM: new FormControl<number | null>(null, positiveOrEmpty),
+  });
+}
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [CommonModule, FormsModule, TreeCanvasComponent],
+  imports: [
+    ReactiveFormsModule,
+    MatButtonModule,
+    MatButtonToggleModule,
+    MatCardModule,
+    MatFormFieldModule,
+    MatInputModule,
+    MatSelectModule,
+    TreeCanvasComponent,
+  ],
   template: `
     <h1>Permaculture Designer — Tree Mapper</h1>
-    <label>Width (m) <input type="number" [(ngModel)]="widthM" /></label>
-    <label>Height (m) <input type="number" [(ngModel)]="heightM" /></label>
-    <label>Scale (px/m) <input type="number" [(ngModel)]="scale" /></label>
-    <button (click)="reset()">Reset</button>
 
-    <nav role="tablist">
+    <form class="row" [formGroup]="dimensionsForm">
+      <mat-form-field appearance="outline">
+        <mat-label>Width (m)</mat-label>
+        <input matInput type="number" min="0" step="0.5" formControlName="widthM" />
+        <mat-error>Enter a positive number.</mat-error>
+      </mat-form-field>
+      <mat-form-field appearance="outline">
+        <mat-label>Height (m)</mat-label>
+        <input matInput type="number" min="0" step="0.5" formControlName="heightM" />
+        <mat-error>Enter a positive number.</mat-error>
+      </mat-form-field>
+      <mat-form-field appearance="outline">
+        <mat-label>Scale (px/m)</mat-label>
+        <input matInput type="number" min="0" step="1" formControlName="scale" />
+        <mat-error>Enter a positive number.</mat-error>
+      </mat-form-field>
+      <button mat-stroked-button type="button" (click)="reset()">Reset</button>
+    </form>
+
+    <mat-button-toggle-group
+      class="modes"
+      aria-label="Mode"
+      [value]="mode"
+      (change)="setMode($event.value)"
+    >
       @for (m of modes; track m) {
-        <button
-          role="tab"
-          [attr.aria-selected]="mode === m"
-          [class.active]="mode === m"
-          (click)="setMode(m)"
-        >{{ modeLabels[m] }}</button>
+        <mat-button-toggle [value]="m">{{ modeLabels[m] }}</mat-button-toggle>
       }
-    </nav>
+    </mat-button-toggle-group>
 
     <app-tree-canvas
       [widthM]="widthM"
@@ -74,132 +119,165 @@ const DIAMETER_ERROR = 'Diameter must be a positive number of meters, or left em
       (selectTree)="toggleSelect($event)"
     />
 
-    @switch (mode) {
-      @case ('edit') {
-        <h2>New tree</h2>
-        <label>Tree type
-          <select [(ngModel)]="nextTreeType">
-            @for (t of treeTypes; track t) {
-              <option [value]="t">{{ t }}</option>
-            }
-          </select>
-        </label>
-        <label>Diameter (m, optional)
-          <input type="number" min="0" step="0.01" [(ngModel)]="nextDiameterM" />
-        </label>
-        @if (createError) {
-          <p class="error">{{ createError }}</p>
-        }
-        <p>Click an empty spot on the map to place a tree.</p>
+    <mat-card appearance="outlined" class="panel">
+      <mat-card-content>
+        @switch (mode) {
+          @case ('edit') {
+            <h2>New tree</h2>
+            <form class="row" [formGroup]="newTreeForm">
+              <mat-form-field appearance="outline">
+                <mat-label>Tree type</mat-label>
+                <mat-select formControlName="type">
+                  @for (t of treeTypes; track t) {
+                    <mat-option [value]="t">{{ t }}</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+              <mat-form-field appearance="outline">
+                <mat-label>Diameter (m, optional)</mat-label>
+                <input matInput type="number" min="0" step="0.01" formControlName="diameterM" />
+                <mat-error>Enter a positive number of meters, or leave empty.</mat-error>
+              </mat-form-field>
+            </form>
+            <p class="muted">Click an empty spot on the map to place a tree.</p>
 
-        <h2>Selected tree</h2>
-        @if (editTree; as et) {
-          <p>{{ describe(et) }}</p>
-          <label>Tree type
-            <select [(ngModel)]="editType">
-              @for (t of treeTypes; track t) {
-                <option [value]="t">{{ t }}</option>
-              }
-            </select>
-          </label>
-          <label>Diameter (m, optional)
-            <input type="number" min="0" step="0.01" [(ngModel)]="editDiameterM" />
-          </label>
-          @if (editError) {
-            <p class="error">{{ editError }}</p>
-          }
-          <button [disabled]="editError !== null" (click)="saveEdit()">Save changes</button>
-          <button (click)="clearSelection()">Deselect</button>
-          <button class="danger" (click)="deleteSelectedTree()">Delete tree</button>
-        } @else {
-          <p>Click a tree on the map to edit its type and diameter.</p>
-        }
-      }
-
-      @case ('measure') {
-        <h2>Distance between two trees</h2>
-        @if (selectedPair; as pair) {
-          <p>
-            {{ pair.a.type }} #{{ pair.indexA + 1 }} ↔ {{ pair.b.type }} #{{ pair.indexB + 1 }}
-          </p>
-          <p>
-            Calculated from coordinates: {{ pair.calculatedM.toFixed(2) }} m
-            <em>(not a surveyed measurement)</em>
-          </p>
-          <p>
-            @if (pair.fieldM !== null) {
-              Field-measured: {{ pair.fieldM.toFixed(2) }} m
+            <h2>Selected tree</h2>
+            @if (editTree; as et) {
+              <p>{{ describe(et) }}</p>
+              <form class="row" [formGroup]="editForm" (ngSubmit)="saveEdit()">
+                <mat-form-field appearance="outline">
+                  <mat-label>Tree type</mat-label>
+                  <mat-select formControlName="type">
+                    @for (t of treeTypes; track t) {
+                      <mat-option [value]="t">{{ t }}</mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+                <mat-form-field appearance="outline">
+                  <mat-label>Diameter (m, optional)</mat-label>
+                  <input matInput type="number" min="0" step="0.01" formControlName="diameterM" />
+                  <mat-error>Enter a positive number of meters, or leave empty.</mat-error>
+                </mat-form-field>
+                <div class="actions">
+                  <button mat-flat-button type="submit" [disabled]="editForm.invalid">Save changes</button>
+                  <button mat-stroked-button type="button" (click)="clearSelection()">Deselect</button>
+                  <button mat-stroked-button color="warn" type="button" (click)="deleteSelectedTree()">
+                    Delete tree
+                  </button>
+                </div>
+              </form>
             } @else {
-              No field-measured distance recorded yet.
+              <p class="muted">Click a tree on the map to edit its type and diameter.</p>
             }
-          </p>
-          <label>Field-measured distance (m)
-            <input type="number" min="0" step="0.01" [(ngModel)]="measurementInput" />
-          </label>
-          <button [disabled]="!measurementValid" (click)="saveFieldDistance()">Save field distance</button>
-          @if (pair.fieldM !== null) {
-            <button (click)="clearFieldDistance()">Clear field distance</button>
           }
-        } @else {
-          <p>
-            @if (selectedIds.length === 0) {
-              Click two trees on the map to select them.
-            } @else {
-              Select one more tree (selected: {{ selectedIds.length }}/2).
-            }
-          </p>
-        }
-        @if (selectedIds.length > 0) {
-          <button (click)="clearSelection()">Clear selection</button>
-        }
-      }
 
-      @case ('locate') {
-        <h2>Locate a tree by trilateration</h2>
-        @if (locateSelection; as sel) {
-          <p>
-            Move {{ describe(sel.target) }} to the position that matches its
-            field-measured distances to the three reference trees below.
-          </p>
-          @for (r of sel.refs; track r.tree.id; let k = $index) {
-            <label>Distance to {{ describe(r) }} (m)
-              <input type="number" min="0" step="0.01" [(ngModel)]="locateInputs[k]" />
-            </label>
+          @case ('measure') {
+            <h2>Distance between two trees</h2>
+            @if (selectedPair; as pair) {
+              <p>
+                {{ pair.a.type }} #{{ pair.indexA + 1 }} ↔ {{ pair.b.type }} #{{ pair.indexB + 1 }}
+              </p>
+              <p>
+                Calculated from coordinates: {{ pair.calculatedM.toFixed(2) }} m
+                <em>(not a surveyed measurement)</em>
+              </p>
+              <p>
+                @if (pair.fieldM !== null) {
+                  Field-measured: {{ pair.fieldM.toFixed(2) }} m
+                } @else {
+                  No field-measured distance recorded yet.
+                }
+              </p>
+              <form class="row" [formGroup]="measureForm" (ngSubmit)="saveFieldDistance()">
+                <mat-form-field appearance="outline">
+                  <mat-label>Field-measured distance (m)</mat-label>
+                  <input matInput type="number" min="0" step="0.01" formControlName="distanceM" />
+                  <mat-error>Enter a positive number of meters.</mat-error>
+                </mat-form-field>
+                <div class="actions">
+                  <button mat-flat-button type="submit" [disabled]="measureForm.invalid">
+                    Save field distance
+                  </button>
+                  @if (pair.fieldM !== null) {
+                    <button mat-stroked-button type="button" (click)="clearFieldDistance()">
+                      Clear field distance
+                    </button>
+                  }
+                </div>
+              </form>
+            } @else {
+              <p>
+                @if (selectedIds.length === 0) {
+                  Click two trees on the map to select them.
+                } @else {
+                  Select one more tree (selected: {{ selectedIds.length }}/2).
+                }
+              </p>
+            }
+            @if (selectedIds.length > 0) {
+              <div class="actions">
+                <button mat-stroked-button type="button" (click)="clearSelection()">Clear selection</button>
+              </div>
+            }
           }
-          <button [disabled]="!locateValid" (click)="moveByTrilateration()">Move tree</button>
-        } @else {
-          <p>
-            Click the tree to move, then three reference trees whose distances to it you know
-            (selected: {{ locateIds.length }}/{{ locateSelectionSize }}).
-          </p>
+
+          @case ('locate') {
+            <h2>Locate a tree by trilateration</h2>
+            @if (locateSelection; as sel) {
+              <p>
+                Move {{ describe(sel.target) }} to the position that matches its
+                field-measured distances to the three reference trees below.
+              </p>
+              <div class="row">
+                @for (r of sel.refs; track r.tree.id; let k = $index) {
+                  <mat-form-field appearance="outline">
+                    <mat-label>Distance to {{ describe(r) }} (m)</mat-label>
+                    <input matInput type="number" min="0" step="0.01" [formControl]="locateForm.controls[k]" />
+                    <mat-error>Enter a positive number of meters.</mat-error>
+                  </mat-form-field>
+                }
+              </div>
+              <div class="actions">
+                <button mat-flat-button type="button" [disabled]="!locateValid" (click)="moveByTrilateration()">
+                  Move tree
+                </button>
+              </div>
+            } @else {
+              <p>
+                Click the tree to move, then three reference trees whose distances to it you know
+                (selected: {{ locateIds.length }}/{{ locateSelectionSize }}).
+              </p>
+            }
+            @if (locateIds.length > 0) {
+              <div class="actions">
+                <button mat-stroked-button type="button" (click)="clearSelection()">Clear selection</button>
+              </div>
+            }
+            @if (locateMessage) {
+              <p>{{ locateMessage }}</p>
+            }
+          }
         }
-        @if (locateIds.length > 0) {
-          <button (click)="clearSelection()">Clear selection</button>
-        }
-        @if (locateMessage) {
-          <p>{{ locateMessage }}</p>
-        }
-      }
-    }
+      </mat-card-content>
+    </mat-card>
 
     <h2>Distances</h2>
-    <div *ngFor="let d of distances">
-      {{d.toFixed(2)}} m
-    </div>
+    @for (d of distances; track $index) {
+      <div>{{ d.toFixed(2) }} m</div>
+    }
   `,
   styles: [`
-    nav { display: flex; gap: 4px; margin: 12px 0; }
-    nav button { font-weight: normal; }
-    nav button.active { font-weight: bold; text-decoration: underline; }
-    .error { color: #b00; }
-    button.danger { color: #b00; }
+    :host { display: block; max-width: 960px; margin: 0 auto; padding: 16px; }
+    .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; }
+    .row mat-form-field { width: 220px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .modes { margin: 12px 0; }
+    .panel { margin-top: 12px; }
+    .muted { opacity: 0.75; }
   `],
 })
 export class AppComponent {
-  widthM = 30;
-  heightM = 20;
-  scale = 20;
-  treeTypes: TreeType[] = ['pine','oak','birch','spruce','other'];
+  readonly treeTypes: TreeType[] = ['pine', 'oak', 'birch', 'spruce', 'other'];
   trees: Tree[] = [];
 
   readonly modes: Mode[] = ['edit', 'measure', 'locate'];
@@ -207,39 +285,51 @@ export class AppComponent {
   readonly locateSelectionSize = LOCATE_SELECTION_SIZE;
   mode: Mode = 'edit';
 
-  /** Edit mode: type and diameter applied to the next placed tree. */
-  nextTreeType: TreeType = 'pine';
-  nextDiameterM: number | null = null;
+  /** Canvas dimensions. Invalid form values never reach the canvas; the last valid ones are kept. */
+  readonly dimensionsForm = new FormGroup({
+    widthM: new FormControl<number | null>(30, positiveRequired),
+    heightM: new FormControl<number | null>(20, positiveRequired),
+    scale: new FormControl<number | null>(20, positiveRequired),
+  });
+  private canvasSize = { widthM: 30, heightM: 20, scale: 20 };
 
-  /** Edit mode: the selected tree and its form values. */
+  /** Edit mode: type and diameter for the next placed tree. */
+  readonly newTreeForm = createTreeForm();
+
+  /** Edit mode: the selected tree's type and diameter. */
+  readonly editForm = createTreeForm();
   editId: string | null = null;
-  editType: TreeType = 'pine';
-  editDiameterM: number | null = null;
 
   /** Measure mode: selected tree ids, at most two, in selection order. */
   selectedIds: string[] = [];
   /** Field-measured distances in meters, keyed by pairKey(idA, idB). Kept apart from coordinates. */
   fieldDistances: Record<string, number> = {};
-  /** Value of the field-measurement input box for the current selection. */
-  measurementInput: number | null = null;
+  readonly measureForm = new FormGroup({
+    distanceM: new FormControl<number | null>(null, positiveRequired),
+  });
 
   /** Locate mode: [tree to move, ref 1, ref 2, ref 3]. */
   locateIds: string[] = [];
   /** Locate mode: distance inputs for the three references, in meters. */
-  locateInputs: (number | null)[] = [null, null, null];
+  readonly locateForm = new FormArray(
+    Array.from({ length: 3 }, () => new FormControl<number | null>(null, positiveRequired)),
+  );
   locateMessage: string | null = null;
 
+  constructor() {
+    this.dimensionsForm.valueChanges.subscribe(() => this.syncCanvasSize());
+  }
+
+  get widthM(): number { return this.canvasSize.widthM; }
+  get heightM(): number { return this.canvasSize.heightM; }
+  get scale(): number { return this.canvasSize.scale; }
+
   add(ev: { xM: number; yM: number }) {
-    if (this.mode !== 'edit' || this.createError) return;
+    if (this.mode !== 'edit' || this.newTreeForm.invalid) return;
+    const { type, diameterM } = this.newTreeForm.getRawValue();
     this.trees = [
       ...this.trees,
-      {
-        id: crypto.randomUUID(),
-        xM: ev.xM,
-        yM: ev.yM,
-        type: this.nextTreeType,
-        diameterM: this.nextDiameterM,
-      },
+      { id: crypto.randomUUID(), xM: ev.xM, yM: ev.yM, type, diameterM },
     ];
   }
 
@@ -319,25 +409,16 @@ export class AppComponent {
     }
   }
 
-  get createError(): string | null {
-    return isDiameterValid(this.nextDiameterM) ? null : DIAMETER_ERROR;
-  }
-
   get editTree(): IndexedTree | null {
     return this.editId ? this.findIndexed(this.editId) : null;
   }
 
-  get editError(): string | null {
-    return isDiameterValid(this.editDiameterM) ? null : DIAMETER_ERROR;
-  }
-
   saveEdit() {
     const target = this.editTree;
-    if (!target || this.editError) return;
+    if (!target || this.editForm.invalid) return;
+    const { type, diameterM } = this.editForm.getRawValue();
     const id = target.tree.id;
-    this.trees = this.trees.map(t =>
-      t.id === id ? { ...t, type: this.editType, diameterM: this.editDiameterM } : t,
-    );
+    this.trees = this.trees.map(t => (t.id === id ? { ...t, type, diameterM } : t));
   }
 
   /** Removes the selected tree and any field distances recorded for it. */
@@ -382,10 +463,6 @@ export class AppComponent {
       : `${pair.calculatedM.toFixed(2)} m (calc.)`;
   }
 
-  get measurementValid(): boolean {
-    return isPositiveNumber(this.measurementInput);
-  }
-
   get locateSelection(): { target: IndexedTree; refs: IndexedTree[] } | null {
     if (this.locateIds.length !== LOCATE_SELECTION_SIZE) return null;
     const found = this.locateIds.map(id => this.findIndexed(id));
@@ -395,7 +472,7 @@ export class AppComponent {
   }
 
   get locateValid(): boolean {
-    return this.locateSelection !== null && this.locateInputs.every(isPositiveNumber);
+    return this.locateSelection !== null && this.locateForm.valid;
   }
 
   describe(item: IndexedTree): string {
@@ -404,7 +481,7 @@ export class AppComponent {
 
   saveFieldDistance() {
     const pair = this.selectedPair;
-    const v = this.measurementInput;
+    const v = this.measureForm.controls.distanceM.value;
     if (!pair || !isPositiveNumber(v)) return;
     this.fieldDistances = { ...this.fieldDistances, [pair.key]: v };
     this.syncMeasurementInput();
@@ -425,12 +502,15 @@ export class AppComponent {
    */
   moveByTrilateration() {
     const sel = this.locateSelection;
-    if (!sel || !this.locateValid) return;
+    if (!sel || this.locateForm.invalid) return;
+
+    const distances = this.locateForm.controls.map(c => c.value);
+    if (!distances.every(isPositiveNumber)) return;
 
     const refs = sel.refs.map((r, k): Reference => ({
       xM: r.tree.xM,
       yM: r.tree.yM,
-      distanceM: this.locateInputs[k] as number,
+      distanceM: distances[k],
     })) as [Reference, Reference, Reference];
 
     const result = trilaterate(refs);
@@ -450,7 +530,7 @@ export class AppComponent {
     const targetId = sel.target.tree.id;
     const nextDistances = { ...this.fieldDistances };
     sel.refs.forEach((r, k) => {
-      nextDistances[pairKey(targetId, r.tree.id)] = this.locateInputs[k] as number;
+      nextDistances[pairKey(targetId, r.tree.id)] = distances[k];
     });
     this.fieldDistances = nextDistances;
 
@@ -467,7 +547,6 @@ export class AppComponent {
     this.trees = [];
     this.fieldDistances = {};
     this.clearSelection();
-    this.measurementInput = null;
   }
 
   private findIndexed(id: string): IndexedTree | null {
@@ -475,29 +554,41 @@ export class AppComponent {
     return index < 0 ? null : { tree: this.trees[index], index };
   }
 
+  private syncCanvasSize() {
+    const v = this.dimensionsForm.getRawValue();
+    if (isPositiveNumber(v.widthM)) this.canvasSize.widthM = v.widthM;
+    if (isPositiveNumber(v.heightM)) this.canvasSize.heightM = v.heightM;
+    if (isPositiveNumber(v.scale)) this.canvasSize.scale = v.scale;
+  }
+
   /** Loads the selected tree's properties into the edit form. */
   private syncEditForm() {
     const target = this.editTree;
-    this.editType = target?.tree.type ?? 'pine';
-    this.editDiameterM = target?.tree.diameterM ?? null;
+    this.editForm.reset({
+      type: target?.tree.type ?? 'pine',
+      diameterM: target?.tree.diameterM ?? null,
+    });
   }
 
   private syncMeasurementInput() {
-    this.measurementInput = this.selectedPair?.fieldM ?? null;
+    this.measureForm.controls.distanceM.setValue(this.selectedPair?.fieldM ?? null);
   }
 
   /** Pre-fills the locate inputs with saved field distances for the current selection. */
   private syncLocateInputs() {
     const sel = this.locateSelection;
-    this.locateInputs = sel
-      ? sel.refs.map(r => this.fieldDistances[pairKey(sel.target.tree.id, r.tree.id)] ?? null)
-      : [null, null, null];
+    this.locateForm.controls.forEach((control, k) => {
+      const ref = sel?.refs[k];
+      control.setValue(
+        sel && ref ? this.fieldDistances[pairKey(sel.target.tree.id, ref.tree.id)] ?? null : null,
+      );
+    });
   }
 
   get distances(): number[] {
     const out: number[] = [];
-    for (let i=0;i<this.trees.length;i++) {
-      for (let j=i+1;j<this.trees.length;j++) {
+    for (let i = 0; i < this.trees.length; i++) {
+      for (let j = i + 1; j < this.trees.length; j++) {
         out.push(distanceM(this.trees[i], this.trees[j]));
       }
     }
@@ -509,7 +600,12 @@ function isPositiveNumber(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v > 0;
 }
 
-/** Diameter is optional: empty (null) is valid, otherwise it must be a positive number. */
-function isDiameterValid(v: number | null): boolean {
-  return v === null || isPositiveNumber(v);
+/** Required positive number of meters. */
+function positiveRequired(control: AbstractControl): ValidationErrors | null {
+  return isPositiveNumber(control.value) ? null : { positive: true };
+}
+
+/** Optional: empty is valid, otherwise a positive number of meters. */
+function positiveOrEmpty(control: AbstractControl): ValidationErrors | null {
+  return control.value === null || isPositiveNumber(control.value) ? null : { positive: true };
 }
